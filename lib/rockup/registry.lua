@@ -25,7 +25,24 @@
 --- truth; the served directory is rebuilt to contain exactly the active
 --- rockspecs as flat `<name>-<version>-<revision>.rockspec` files (the layout the
 --- LuaRocks client expects), after which the LuaRocks manifests are regenerated.
+---
+--- Development versions (scm and dev) are served from the `dev/` subdirectory
+--- with a manifest of their own, as luarocks.org does: `luarocks --dev` looks for
+--- them there, and without --dev a client never selects one over a release.
 local sh = require('rockup.sh')
+local rockspec = require('rockup.rockspec')
+
+--- the subdirectory that serves development versions
+local DEV_DIR = 'dev'
+
+--- Reports whether a rockspec filename names a development version.
+--- @param filename string
+--- @return boolean
+local function is_dev_rockspec(filename)
+    local _, version = rockspec.parse_filename(filename)
+    local base = version and version:match('^(.-)%-%d+$')
+    return base == 'scm' or base == 'dev'
+end
 
 --- Lists the basenames of rockspec files in a directory.
 --- @param dir string
@@ -53,31 +70,59 @@ local function existing_rockspecs(dir)
     return names
 end
 
+--- Creates the `dev/` subdirectory of the served directory. It exists even when
+--- no development version is served, so its manifest can always be published
+--- and a client using --dev finds an empty one instead of none.
+--- @param dir string
+local function ensure_dev_dir(dir)
+    local code, out = sh.exec({
+        'mkdir',
+        '-p',
+        dir .. '/' .. DEV_DIR,
+    })
+    if code ~= 0 then
+        error('cannot create ' .. DEV_DIR .. ' directory: ' .. out)
+    end
+end
+
 --- Rebuilds the served directory from the active rockspecs in rocks.db. Active
---- rockspecs are written as flat files and any rockspec file that is no longer
---- active is removed, so deletions and name changes leave no orphans.
+--- rockspecs are written as flat files, development versions under `dev/`, and
+--- any rockspec file that is no longer active, or that is no longer in the
+--- directory its version belongs to, is removed, so deletions and name changes
+--- leave no orphans.
 --- @param conn DB
 --- @param dir string served directory (e.g. the gh-pages working tree)
---- @return table {written = string[], removed = string[]}
+--- @return table {written = string[], removed = string[]} paths relative to dir
 local function materialize(conn, dir)
+    ensure_dev_dir(dir)
+
     local want = {}
     local written = {}
     for _, row in ipairs(conn:list_active_rockspecs()) do
         if row.content ~= nil then
-            want[row.filename] = true
-            local path = dir .. '/' .. row.filename
-            local fh = assert(io.open(path, 'wb'))
+            local rel = row.filename
+            if is_dev_rockspec(row.filename) then
+                rel = DEV_DIR .. '/' .. row.filename
+            end
+            want[rel] = true
+            local fh = assert(io.open(dir .. '/' .. rel, 'wb'))
             fh:write(row.content)
             fh:close()
-            written[#written + 1] = row.filename
+            written[#written + 1] = rel
         end
     end
 
     local removed = {}
-    for _, name in ipairs(existing_rockspecs(dir)) do
-        if not want[name] then
-            os.remove(dir .. '/' .. name)
-            removed[#removed + 1] = name
+    for _, prefix in ipairs({
+        '',
+        DEV_DIR .. '/',
+    }) do
+        for _, name in ipairs(existing_rockspecs(dir .. '/' .. prefix)) do
+            local rel = prefix .. name
+            if not want[rel] then
+                os.remove(dir .. '/' .. rel)
+                removed[#removed + 1] = rel
+            end
         end
     end
 
@@ -87,10 +132,12 @@ local function materialize(conn, dir)
     }
 end
 
---- Regenerates the LuaRocks manifests for the served directory and refreshes the
+--- Regenerates the LuaRocks manifest of one directory and refreshes the
 --- per-version manifest zip archives the LuaRocks client downloads.
+--- `make_manifest` reads only the rockspecs directly in dir, so the release and
+--- dev manifests stay separate.
 --- @param dir string
-local function regenerate_manifest(dir)
+local function make_manifest(dir)
     local code, out = sh.exec({
         'luarocks-admin',
         'make_manifest',
@@ -118,6 +165,15 @@ local function regenerate_manifest(dir)
     if zcode ~= 0 then
         error('manifest zip failed: ' .. zout)
     end
+end
+
+--- Regenerates the LuaRocks manifests for the served directory and for its
+--- `dev/` subdirectory.
+--- @param dir string
+local function regenerate_manifest(dir)
+    ensure_dev_dir(dir)
+    make_manifest(dir)
+    make_manifest(dir .. '/' .. DEV_DIR)
 end
 
 return {

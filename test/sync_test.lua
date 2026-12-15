@@ -244,3 +244,46 @@ function testcase.seed_existing_imports_as_grandfathered_with_provenance()
     })
     conn:close()
 end
+
+function testcase.seed_existing_imports_dev_versions_served_under_dev()
+    -- development versions are served from dev/, so seeding a registry in
+    -- that layout must import them too, or the next publish would remove them
+    local conn = db.open(':memory:')
+    local dir = tmpdir()
+    sh.exec({
+        'mkdir',
+        '-p',
+        dir .. '/dev',
+    })
+    for path, version in pairs({
+        [dir .. '/foo-1.0.0-1.rockspec'] = '1.0.0-1',
+        [dir .. '/dev/foo-scm-1.rockspec'] = 'scm-1',
+    }) do
+        local fh = assert(io.open(path, 'w'))
+        fh:write(table.concat({
+            'package = "foo"',
+            'version = "' .. version .. '"',
+            'source = { url = "git+https://github.com/mah0x211/lua-foo.git" }',
+        }, '\n'))
+        fh:close()
+    end
+
+    assert.equal(sync.seed_existing(conn, dir), 2)
+    local row = conn:get_rockspec(HOST, 'mah0x211', 'lua-foo',
+                                  'foo-scm-1.rockspec')
+    assert.equal(row.version, 'scm-1')
+    assert.match(row.content, 'version = "scm-1"', true)
+
+    -- publishing the seeded rows keeps the dev version in dev/
+    local result = sync.publish(conn, dir)
+    assert.equal(result.removed, {})
+    local fh = assert(io.open(dir .. '/dev/foo-scm-1.rockspec', 'rb'))
+    fh:close()
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+    conn:close()
+end

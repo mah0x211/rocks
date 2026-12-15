@@ -39,7 +39,7 @@ local USAGE = [[
 Usage: rockup <command> [targets...] [options]
 
 Commands:
-  sync                     Crawl all enabled sources and republish if changed
+  sync                     Crawl all enabled sources and republish the registry
   seed                     Import existing served rockspecs as grandfathered
   pause | resume           Pause or resume periodic updates
   exclude <owner/repo>...  Exclude repositories and stop serving their rockspecs
@@ -142,9 +142,11 @@ local function run(command, targets, opts)
             validate = validate,
             force = opts.force,
         })
-        if aggregate.changed then
-            sync.publish(conn, opts.serve_dir)
-        end
+        -- Rebuild even without changes: the served directory is derived from
+        -- rocks.db deterministically, so a no-op rebuild leaves nothing to
+        -- commit, and a change to the served layout reaches gh-pages on the
+        -- next run instead of waiting for a rockspec change.
+        sync.publish(conn, opts.serve_dir)
         summary = report.format_sync(aggregate)
     elseif command == 'seed' then
         require_serve_dir(opts)
