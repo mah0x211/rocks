@@ -17,7 +17,8 @@ The `sync` workflow periodically crawls the configured crawl sources (GitHub
 owners) with the `gh` CLI, discovers rockspec additions, updates, and removals by
 diffing each repository's git tree against `rocks.db`, validates them, and
 rebuilds the served `gh-pages` registry (flat rockspec files plus LuaRocks
-manifests).
+manifests). Development versions (`scm` and `dev`) are served from the `dev/`
+subdirectory with a manifest of their own, as luarocks.org does.
 
 - A rockspec is admitted only if `luarocks lint` passes, its declared package and
   version match its filename, and any pinned `source.tag` exists in the
@@ -70,6 +71,13 @@ crawl finds the same rockspec in its source repository, it takes the entry over.
 
 ```sh
 luarocks --server=https://mah0x211.github.io/rocks/ install <module>
+```
+
+A development version (`scm` or `dev`) is installed only with `--dev`, which
+makes LuaRocks read the `dev/` manifest:
+
+```sh
+luarocks --server=https://mah0x211.github.io/rocks/ --dev install <module>
 ```
 
 Or add the server to `~/.luarocks/config.lua`:

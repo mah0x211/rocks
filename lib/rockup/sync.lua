@@ -105,6 +105,8 @@ end
 
 --- Imports the rockspecs already published in a served directory into rocks.db as
 --- grandfathered (managed=false) rows, so the first crawl does not delete them.
+--- Both the top level and the `dev/` subdirectory, which serves development
+--- versions, are read.
 --- Provenance is taken from each rockspec's source URL when it is a GitHub URL, so
 --- a later crawl of that repository takes the row over (managed becomes true)
 --- instead of being rejected as a name collision.
@@ -113,10 +115,23 @@ end
 --- @return integer imported
 local function seed_existing(conn, serve_dir)
     local imported = 0
-    for _, filename in ipairs(rockspec_files(serve_dir)) do
+    local files = {}
+    for _, subdir in ipairs({
+        '',
+        '/dev',
+    }) do
+        for _, filename in ipairs(rockspec_files(serve_dir .. subdir)) do
+            files[#files + 1] = {
+                path = serve_dir .. subdir .. '/' .. filename,
+                filename = filename,
+            }
+        end
+    end
+    for _, file in ipairs(files) do
+        local filename = file.filename
         local name, version = rockspec.parse_filename(filename)
         if name then
-            local fh = io.open(serve_dir .. '/' .. filename, 'rb')
+            local fh = io.open(file.path, 'rb')
             local content = fh and fh:read('*a') or ''
             if fh then
                 fh:close()
