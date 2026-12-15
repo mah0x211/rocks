@@ -289,3 +289,186 @@ function testcase.regenerate_manifest_builds_an_empty_dev_manifest()
         dir,
     })
 end
+
+function testcase.staged_rockspec_changes_lists_added_updated_and_removed()
+    local dir = tmpdir()
+    local function git(...)
+        local argv = {
+            'git',
+            '-C',
+            dir,
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@example.com',
+            ...,
+        }
+        local code, out = sh.exec(argv)
+        assert.equal(code, 0, out)
+    end
+    local function write(rel, content)
+        local fh = assert(io.open(dir .. '/' .. rel, 'w'))
+        fh:write(content)
+        fh:close()
+    end
+    git('init', '-q')
+    sh.exec({
+        'mkdir',
+        '-p',
+        dir .. '/dev',
+    })
+    write('foo-1.0.0-1.rockspec', 'v1')
+    write('dev/bar-scm-1.rockspec', 'v1')
+    write('manifest', 'v1')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+
+    write('foo-1.0.0-1.rockspec', 'v2')
+    os.remove(dir .. '/dev/bar-scm-1.rockspec')
+    write('baz-2.0.0-1.rockspec', 'v1')
+    write('dev/qux-dev-1.rockspec', 'v1')
+    -- a change to a file that is not a rockspec is not listed
+    write('manifest', 'v2')
+    git('add', '-A')
+
+    local changes = registry.staged_rockspec_changes(dir)
+    table.sort(changes.added)
+    assert.equal(changes, {
+        added = {
+            'baz-2.0.0-1.rockspec',
+            'dev/qux-dev-1.rockspec',
+        },
+        updated = {
+            'foo-1.0.0-1.rockspec',
+        },
+        removed = {
+            'dev/bar-scm-1.rockspec',
+        },
+    })
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end
+
+function testcase.staged_rockspec_changes_fails_outside_a_git_tree()
+    local dir = tmpdir()
+    local err = assert.throws(registry.staged_rockspec_changes, dir)
+    assert.match(err, 'git diff failed', true)
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end
+
+--- Creates an empty git repository in a new temporary directory and returns
+--- the directory with a function that runs git there.
+local function git_repo()
+    local dir = tmpdir()
+    local function git(...)
+        local code, out = sh.exec({
+            'git',
+            '-C',
+            dir,
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@example.com',
+            ...,
+        })
+        assert.equal(code, 0, out)
+        return out
+    end
+    git('init', '-q')
+    return dir, git
+end
+
+local function write_file(path, content)
+    local fh = assert(io.open(path, 'w'))
+    fh:write(content)
+    fh:close()
+end
+
+function testcase.staged_rockspec_changes_returns_unquoted_paths()
+    -- git quotes a path with non-ASCII bytes in its line-oriented output; the
+    -- path must come back as the file name itself
+    local dir, git = git_repo()
+    write_file(dir .. '/caf\195\169-1.0.0-1.rockspec', 'x')
+    git('add', '-A')
+
+    local changes = registry.staged_rockspec_changes(dir)
+    assert.equal(changes.added, {
+        'caf\195\169-1.0.0-1.rockspec',
+    })
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end
+
+function testcase.staged_rockspec_changes_treats_a_type_change_as_updated()
+    local dir, git = git_repo()
+    write_file(dir .. '/foo-1.0.0-1.rockspec', 'x')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+    -- replace the regular file with a symbolic link
+    os.remove(dir .. '/foo-1.0.0-1.rockspec')
+    sh.exec({
+        'ln',
+        '-s',
+        'elsewhere',
+        dir .. '/foo-1.0.0-1.rockspec',
+    })
+    git('add', '-A')
+
+    local changes = registry.staged_rockspec_changes(dir)
+    assert.equal(changes, {
+        added = {},
+        updated = {
+            'foo-1.0.0-1.rockspec',
+        },
+        removed = {},
+    })
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end
+
+function testcase.staged_rockspec_changes_fails_on_an_unmerged_rockspec()
+    -- an unmerged entry is neither added, updated nor removed, so it must not
+    -- be left out of the list without notice
+    local dir, git = git_repo()
+    local blob = git('hash-object', '-w', '--stdin', '/dev/null'):match('%x+')
+    local entries = {}
+    for stage = 1, 3 do
+        entries[stage] = string.format('100644 %s %d\tfoo-1.0.0-1.rockspec',
+                                       blob, stage)
+    end
+    local code, out = sh.exec({
+        'sh',
+        '-c',
+        'printf "%s\\n" "$@" | git -C "$0" update-index --index-info',
+        dir,
+        entries[1],
+        entries[2],
+        entries[3],
+    })
+    assert.equal(code, 0, out)
+
+    local err = assert.throws(registry.staged_rockspec_changes, dir)
+    assert.match(err, 'unexpected git diff status', true)
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end

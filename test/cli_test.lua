@@ -123,3 +123,128 @@ function testcase.sync_republishes_without_changes()
     })
     cleanup()
 end
+
+local function staged_serve_dir(...)
+    local dir = os.tmpname()
+    os.remove(dir)
+    sh.exec({
+        'mkdir',
+        '-p',
+        dir,
+    })
+    for _, name in ipairs({
+        ...,
+    }) do
+        local fh = assert(io.open(dir .. '/' .. name, 'w'))
+        fh:write('x')
+        fh:close()
+    end
+    sh.exec({
+        'git',
+        '-C',
+        dir,
+        'init',
+        '-q',
+    })
+    sh.exec({
+        'git',
+        '-C',
+        dir,
+        'add',
+        '-A',
+    })
+    return dir
+end
+
+function testcase.commit_message_for_the_registry()
+    local dir = staged_serve_dir('foo-1.0.0-1.rockspec', 'bar-2.0.0-1.rockspec')
+
+    local code, out = rockup('commit-message', 'registry', '--serve-dir', dir)
+    assert.equal(code, 0)
+    assert.equal(out, table.concat({
+        'Publish 2 new rockspecs',
+        '',
+        'added:',
+        '- bar 2.0.0-1',
+        '- foo 1.0.0-1',
+        '',
+    }, '\n'))
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end
+
+function testcase.commit_message_for_rocks_db()
+    local dir = staged_serve_dir('foo-1.0.0-1.rockspec')
+
+    local code, out = rockup('commit-message', 'db', 'sync', '--serve-dir', dir)
+    assert.equal(code, 0)
+    assert.equal(out,
+                 'Record sync results in rocks.db\n\nadded:\n- foo 1.0.0-1\n')
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end
+
+function testcase.commit_message_rejects_invalid_arguments()
+    local dir = staged_serve_dir()
+    for _, args in ipairs({
+        -- no --serve-dir
+        {
+            'commit-message',
+            'registry',
+        },
+        -- unknown kind
+        {
+            'commit-message',
+            'other',
+            '--serve-dir',
+            dir,
+        },
+        -- the db message needs the command name
+        {
+            'commit-message',
+            'db',
+            '--serve-dir',
+            dir,
+        },
+        -- the db message needs a command name, not an empty or option-like one
+        {
+            'commit-message',
+            'db',
+            '',
+            '--serve-dir',
+            dir,
+        },
+        {
+            'commit-message',
+            'db',
+            '--bogus',
+            '--serve-dir',
+            dir,
+        },
+        -- the registry message takes no command name
+        {
+            'commit-message',
+            'registry',
+            'sync',
+            '--serve-dir',
+            dir,
+        },
+    }) do
+        local code, out = rockup(unpack(args))
+        assert.not_equal(code, 0)
+        assert.match(out, '[rockup]', true)
+    end
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+end

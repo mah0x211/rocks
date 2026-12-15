@@ -23,11 +23,109 @@
 --
 --- Renders operation results as a Markdown job summary for GitHub Actions.
 local concat = table.concat
+local rockspec = require('rockup.rockspec')
 
+--- Describes a rockspec path by the package and version its filename names
+--- ("foo 1.0.0-1"), or returns the path unchanged if it names none.
+--- @param path string
+--- @return string
+local function package_of(path)
+    local name, version = rockspec.parse_filename(path:match('([^/]+)$'))
+    if not name then
+        return path
+    end
+    return name .. ' ' .. version
+end
+
+--- Describes a `<repository>/<rockspec filename>` entry of an operation report
+--- as "foo 1.0.0-1 (lua-foo)".
+--- @param path string
+--- @return string
+local function describe(path)
+    local repo = path:match('^(.+)/[^/]+$')
+    local pkg = package_of(path)
+    if not repo or pkg == path then
+        return path
+    end
+    return pkg .. ' (' .. repo .. ')'
+end
+
+--- Maps fn over a list.
+local function map(list, fn)
+    local out = {}
+    for i, v in ipairs(list or {}) do
+        out[i] = fn(v)
+    end
+    return out
+end
+
+--- Appends a list heading followed by one indented item per line, so that a
+--- run changing many packages stays readable.
+--- @param lines string[]
+--- @param indent string
+--- @param heading string
+--- @param items string[]
+local function append_list(lines, indent, heading, items)
+    lines[#lines + 1] = indent .. heading
+    for _, item in ipairs(items) do
+        lines[#lines + 1] = indent .. '    - ' .. item
+    end
+end
+
+--- Joins the non-zero counts as "1 added, 2 updated".
+--- @param kinds table[] {label, list} pairs
+--- @return string[]
+local function nonzero(kinds)
+    local parts = {}
+    for _, kind in ipairs(kinds) do
+        local n = kind[2] and #kind[2] or 0
+        if n > 0 then
+            parts[#parts + 1] = n .. ' ' .. kind[1]
+        end
+    end
+    return parts
+end
+
+--- Summarizes a source's report as "3 repositories scanned; 1 added, 2
+--- updated; 1 failed", leaving out the counts that are zero.
 local function counts(report)
-    return string.format('+%d ~%d -%d (rejected %d, invalid %d, failed %d)', #report.added,
-        #report.updated, #report.deleted, #report.rejected, #report.invalid,
-        report.failed and #report.failed or 0)
+    local scanned = report.repos_scanned
+    local text = string.format('%d %s scanned', scanned,
+                               scanned == 1 and 'repository' or 'repositories')
+    local changes = nonzero({
+        {
+            'added',
+            report.added,
+        },
+        {
+            'updated',
+            report.updated,
+        },
+        {
+            'removed',
+            report.deleted,
+        },
+    })
+    text = text .. '; ' ..
+               (#changes > 0 and concat(changes, ', ') or 'no changes')
+    local problems = nonzero({
+        {
+            'rejected',
+            report.rejected,
+        },
+        {
+            'invalid',
+            report.invalid,
+        },
+        {
+            'failed',
+            report.failed,
+        },
+    })
+    if #problems > 0 then
+        text = text .. '; ' .. concat(problems, ', ')
+    end
+    return text
 end
 
 --- Formats the result of a full sync run.
@@ -45,8 +143,8 @@ local function format_sync(aggregate)
         elseif r.skipped then
             lines[#lines + 1] = string.format('- `%s`: skipped (%s)', label, r.reason or 'n/a')
         else
-            lines[#lines + 1] = string.format('- `%s`: %d repos scanned, %s', label,
-                r.report.repos_scanned, counts(r.report))
+            lines[#lines + 1] = string.format('- `%s`: %s', label,
+                                              counts(r.report))
             if r.report.failed and #r.report.failed > 0 then
                 local failures = {}
                 for _, f in ipairs(r.report.failed) do
@@ -54,6 +152,26 @@ local function format_sync(aggregate)
                 end
                 lines[#lines + 1] = string.format('    - failed repos: %s',
                     concat(failures, '; '))
+            end
+            for _, kind in ipairs({
+                {
+                    'added',
+                    r.report.added,
+                },
+                {
+                    'updated',
+                    r.report.updated,
+                },
+                {
+                    'removed',
+                    r.report.deleted,
+                },
+            }) do
+                if kind[2] and #kind[2] > 0 then
+                    append_list(lines, '    ',
+                                string.format('- %s (%d):', kind[1], #kind[2]),
+                                map(kind[2], describe))
+                end
             end
             local function detail(name, items)
                 if items and #items > 0 then
@@ -92,9 +210,26 @@ local function format_control(title, report)
     end
     section('ignored', report.ignored)
     section('re-included', report.unignored)
-    section('added', report.added)
-    section('updated', report.updated)
-    section('removed', report.deleted)
+    for _, kind in ipairs({
+        {
+            'added',
+            report.added,
+        },
+        {
+            'updated',
+            report.updated,
+        },
+        {
+            'removed',
+            report.deleted,
+        },
+    }) do
+        if kind[2] and #kind[2] > 0 then
+            append_list(lines, '',
+                        string.format('- %s (%d):', kind[1], #kind[2]),
+                        map(kind[2], describe))
+        end
+    end
     if report.rejected and #report.rejected > 0 then
         local reasons = {}
         for _, r in ipairs(report.rejected) do
@@ -134,8 +269,100 @@ local function format_state(ignored, sources)
     return concat(lines, '\n') .. '\n'
 end
 
+--- Appends the body that lists, one package per line, the rockspecs that
+--- changes adds, updates and removes.
+--- @param lines string[]
+--- @param changes table {added = string[], updated = string[], removed = string[]}
+local function append_changes(lines, changes)
+    for _, kind in ipairs({
+        'added',
+        'updated',
+        'removed',
+    }) do
+        local items = changes[kind]
+        if #items > 0 then
+            lines[#lines + 1] = ''
+            lines[#lines + 1] = kind .. ':'
+            for _, path in ipairs(items) do
+                lines[#lines + 1] = '- ' .. package_of(path)
+            end
+        end
+    end
+end
+
+--- Formats the commit message of a registry publish. The subject says what the
+--- publish changed, and the body lists the packages whose rockspecs it adds,
+--- updates and removes, so the served branch's history records when each
+--- version was published. A single change is named in the subject alone.
+--- @param changes table {added = string[], updated = string[], removed = string[]}
+--- paths of rockspecs relative to the served directory
+--- @return string message
+local function format_registry_message(changes)
+    local added, updated, removed = #changes.added, #changes.updated,
+                                    #changes.removed
+    local total = added + updated + removed
+    if total == 0 then
+        return 'Rebuild the registry manifests\n'
+    elseif total == 1 then
+        local verb, path
+        if added == 1 then
+            verb, path = 'Publish', changes.added[1]
+        elseif updated == 1 then
+            verb, path = 'Update', changes.updated[1]
+        else
+            verb, path = 'Remove', changes.removed[1]
+        end
+        return verb .. ' ' .. package_of(path) .. '\n'
+    end
+
+    local subject
+    if added + updated == 0 then
+        subject = string.format('Remove %d rockspecs', removed)
+    else
+        local parts = nonzero({
+            {
+                'new',
+                changes.added,
+            },
+            {
+                'updated',
+                changes.updated,
+            },
+            {
+                'removed',
+                changes.removed,
+            },
+        })
+        local last = table.remove(parts)
+        local list = #parts > 0 and concat(parts, ', ') .. ' and ' .. last or
+                         last
+        subject = 'Publish ' .. list .. ' rockspecs'
+    end
+    local lines = {
+        subject,
+    }
+    append_changes(lines, changes)
+    return concat(lines, '\n') .. '\n'
+end
+
+--- Formats the commit message that records a run's state in rocks.db. The
+--- subject names the command that ran; the body lists the rockspecs the run
+--- published, even a single one, since the subject does not name it.
+--- @param command string
+--- @param changes table {added = string[], updated = string[], removed = string[]}
+--- @return string message
+local function format_db_message(command, changes)
+    local lines = {
+        string.format('Record %s results in rocks.db', command),
+    }
+    append_changes(lines, changes)
+    return concat(lines, '\n') .. '\n'
+end
+
 return {
     format_sync = format_sync,
     format_control = format_control,
     format_state = format_state,
+    format_registry_message = format_registry_message,
+    format_db_message = format_db_message,
 }

@@ -33,6 +33,7 @@ local github = require('rockup.github')
 local validation = require('rockup.validation')
 local control = require('rockup.control')
 local sync = require('rockup.sync')
+local registry = require('rockup.registry')
 local report = require('rockup.report')
 
 local USAGE = [[
@@ -49,6 +50,9 @@ Commands:
   enable-source <owner>    Enable a crawl source
   disable-source <owner>   Disable a crawl source
   state                    Print excluded repositories and crawl sources
+  commit-message registry  Print the gh-pages commit message for the staged
+                           changes of the served directory
+  commit-message db <cmd>  Print the rocks.db commit message for a run of <cmd>
 
 Options:
   --db <path>              Path to rocks.db (default: rocks.db)
@@ -129,6 +133,23 @@ local function parse_targets(list)
 end
 
 local function run(command, targets, opts)
+    if command == 'commit-message' then
+        -- reads the served directory's git index only; rocks.db is not needed
+        local kind, cmd = targets[1], targets[2]
+        if kind == 'registry' and #targets == 1 then
+            require_serve_dir(opts)
+            local changes = registry.staged_rockspec_changes(opts.serve_dir)
+            io.write(report.format_registry_message(changes))
+        elseif kind == 'db' and #targets == 2 and cmd:find('^%a[%w%-]*$') then
+            require_serve_dir(opts)
+            local changes = registry.staged_rockspec_changes(opts.serve_dir)
+            io.write(report.format_db_message(cmd, changes))
+        else
+            fail('usage: commit-message registry | commit-message db <command>')
+        end
+        return
+    end
+
     local conn = db.open(opts.db)
     local gh = github.new()
     local validate = validation.new({
