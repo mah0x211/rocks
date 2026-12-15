@@ -80,10 +80,26 @@ makes LuaRocks read the `dev/` manifest:
 luarocks --server=https://mah0x211.github.io/rocks/ --dev install <module>
 ```
 
-Or add the server to `~/.luarocks/config.lua`:
+Or list the server in your LuaRocks user configuration file. On Unix-like
+systems LuaRocks reads the first of these that exists:
+
+1. the file named by `LUAROCKS_CONFIG_<version>` (e.g. `LUAROCKS_CONFIG_5_4`)
+   or, if that is unset, by `LUAROCKS_CONFIG`
+2. `$XDG_CONFIG_HOME/luarocks/config-<version>.lua` (`~/.config/luarocks/` when
+   `XDG_CONFIG_HOME` is unset)
+3. `~/.luarocks/config-<version>.lua`
+
+`luarocks config config_files.user.file` prints the file in use. The default
+locations hold one file per Lua version; to have every version read a single
+file, point `LUAROCKS_CONFIG` at it and export the variable wherever LuaRocks
+runs (for example from your shell profile).
+
+`rocks_servers` replaces the built-in list instead of extending it, so keep
+luarocks.org in it:
 
 ```lua
 rocks_servers = {
+    "https://luarocks.org",
     "https://mah0x211.github.io/rocks/",
 }
 ```
