@@ -98,19 +98,25 @@ jobs:
                   fi
                   lua bin/rockup.lua "$@" --db rocks.db --serve-dir serve
 
+            # Both commit messages list the rockspecs staged in gh-pages, so
+            # they are written before the gh-pages commit clears the index.
             - name: Publish gh-pages
+              env:
+                  COMMAND: ${{ github.event.inputs.command || 'sync' }}
               run: |
-                  cd serve
-                  git add -A
-                  if ! git diff --cached --quiet; then
-                      git commit -m "chore(rockup): publish registry"
-                      git push origin HEAD:gh-pages
+                  export LUA_PATH="./lib/?.lua;./lib/?/init.lua;${LUA_PATH}"
+                  git -C serve add -A
+                  lua bin/rockup.lua commit-message db "$COMMAND" --serve-dir serve > "$RUNNER_TEMP/db-message.txt"
+                  if ! git -C serve diff --cached --quiet; then
+                      lua bin/rockup.lua commit-message registry --serve-dir serve > "$RUNNER_TEMP/registry-message.txt"
+                      git -C serve commit -F "$RUNNER_TEMP/registry-message.txt"
+                      git -C serve push origin HEAD:gh-pages
                   fi
 
             - name: Persist rocks.db
               run: |
                   git add rocks.db
                   if ! git diff --cached --quiet; then
-                      git commit -m "chore(rockup): update rocks.db"
+                      git commit -F "$RUNNER_TEMP/db-message.txt"
                       git push origin HEAD:master
                   fi

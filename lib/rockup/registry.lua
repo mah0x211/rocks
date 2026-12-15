@@ -176,7 +176,63 @@ local function regenerate_manifest(dir)
     make_manifest(dir .. '/' .. DEV_DIR)
 end
 
+--- Lists the rockspecs that the staged changes of the served directory's git
+--- working tree add, update and remove. A rockspec that moves between the top
+--- level and `dev/` is listed as removed from one and added to the other.
+--- @param dir string
+--- @return table {added = string[], updated = string[], removed = string[]}
+--- paths relative to dir
+local function staged_rockspec_changes(dir)
+    local code, out = sh.exec({
+        'git',
+        '-C',
+        dir,
+        'diff',
+        '--cached',
+        '--no-renames',
+        '--name-status',
+        '-z',
+        '--',
+        '*.rockspec',
+    })
+    if code ~= 0 then
+        error('git diff failed: ' .. out)
+    end
+
+    -- with -z, git writes each status and path as its own NUL-terminated
+    -- field and leaves paths unquoted, whatever bytes they contain
+    local fields = {}
+    for field in out:gmatch('([^%z]*)%z') do
+        fields[#fields + 1] = field
+    end
+
+    -- a type change (T), such as a file replaced by a symbolic link, still
+    -- serves different content under the same name
+    local kinds = {
+        A = 'added',
+        M = 'updated',
+        T = 'updated',
+        D = 'removed',
+    }
+    local changes = {
+        added = {},
+        updated = {},
+        removed = {},
+    }
+    for i = 1, #fields, 2 do
+        local status, path = fields[i], fields[i + 1]
+        local list = changes[kinds[status]]
+        if not list or not path then
+            error(string.format('unexpected git diff status %q for %q', status,
+                                tostring(path)))
+        end
+        list[#list + 1] = path
+    end
+    return changes
+end
+
 return {
     materialize = materialize,
     regenerate_manifest = regenerate_manifest,
+    staged_rockspec_changes = staged_rockspec_changes,
 }
