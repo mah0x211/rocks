@@ -71,7 +71,7 @@ local function format_sync(aggregate)
     end
     if not aggregate.changed then
         lines[#lines + 1] = ''
-        lines[#lines + 1] = 'No changes; registry not republished.'
+        lines[#lines + 1] = 'No changes in the crawled sources.'
     end
     return concat(lines, '\n') .. '\n'
 end

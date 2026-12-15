@@ -71,3 +71,55 @@ function testcase.state_on_a_fresh_database_succeeds()
     assert.match(out, 'registry state')
     cleanup()
 end
+
+function testcase.sync_republishes_without_changes()
+    -- a sync that finds no change still rebuilds the served directory from
+    -- rocks.db, so a dev version left at the top level by an older layout is
+    -- moved under dev/ without waiting for a rockspec change
+    cleanup()
+    local content = table.concat({
+        'package = "foo"',
+        'version = "scm-1"',
+        'source = { url = "git+https://github.com/mah0x211/lua-foo.git" }',
+        'description = { summary = "x", license = "MIT" }',
+        'build = { type = "builtin", modules = { foo = "foo.lua" } }',
+    }, '\n')
+    local conn = require('rockup.db').open(DB)
+    conn:upsert_rockspec({
+        host = 'github.com',
+        owner = 'mah0x211',
+        repo = 'lua-foo',
+        filename = 'foo-scm-1.rockspec',
+        name = 'foo',
+        version = 'scm-1',
+        content = content,
+    })
+    conn:close()
+
+    local dir = os.tmpname()
+    os.remove(dir)
+    sh.exec({
+        'mkdir',
+        '-p',
+        dir,
+    })
+    local fh = assert(io.open(dir .. '/foo-scm-1.rockspec', 'w'))
+    fh:write(content)
+    fh:close()
+
+    local code, out = rockup('sync', '--db', DB, '--serve-dir', dir)
+    assert.equal(code, 0)
+    assert.match(out, 'No changes')
+    assert.is_nil(io.open(dir .. '/foo-scm-1.rockspec'))
+    fh = assert(io.open(dir .. '/dev/foo-scm-1.rockspec'))
+    fh:close()
+    fh = assert(io.open(dir .. '/dev/manifest'))
+    fh:close()
+
+    sh.exec({
+        'rm',
+        '-rf',
+        dir,
+    })
+    cleanup()
+end

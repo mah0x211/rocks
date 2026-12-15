@@ -36,7 +36,7 @@ workflow on a schedule, or manually via *Run workflow* with a command:
 
 | Command | Effect |
 |---|---|
-| `sync` | Crawl all enabled sources and republish if changed |
+| `sync` | Crawl all enabled sources and republish the registry |
 | `pause` / `resume` | Pause or resume periodic updates |
 | `exclude <owner/repo>...` | Stop serving a repository's rockspecs |
 | `include <owner/repo>...` | Re-include and rescan a repository |
